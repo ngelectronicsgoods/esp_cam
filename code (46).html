@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>ESP32-CAM 2-Way & Audio Player</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: Arial, sans-serif; background: #0b1120; color: #f8fafc; margin: 0; padding: 10px; }
+    .wrap { max-width: 980px; margin: auto; display: grid; grid-template-columns: 1fr; gap: 12px; }
+    @media (min-width: 820px) { .wrap { grid-template-columns: 1.4fr 1fr; } }
+    .card { background: #1e293b; padding: 12px; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.45); }
+    .badges { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+    .badge { padding: 5px 10px; border-radius: 16px; font-size: 11px; font-weight: bold; background: #dc2626; color: #fff; }
+    .badge.ok { background: #16a34a; }
+    .badge.warn { background: #eab308; color: #000; }
+    .video-box { position: relative; width: 100%; background: #000; border-radius: 10px; border: 2px solid #334155; overflow: hidden; }
+    #stream { width: 100%; min-height: 210px; max-height: 430px; display: block; object-fit: contain; }
+    .osd { position: absolute; top: 8px; right: 8px; background: rgba(0,0,0,0.72); padding: 4px 8px; border-radius: 6px; font-family: monospace; font-size: 11px; color: #4ade80; }
+    .in-row { display: flex; gap: 6px; margin-bottom: 8px; }
+    input[type="text"], input[type="file"], select { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; font-size: 14px; margin-bottom: 6px; }
+    button { padding: 12px 10px; border: none; border-radius: 8px; font-weight: bold; font-size: 14px; color: #fff; background: #2563eb; cursor: pointer; touch-action: manipulation; }
+    .btn-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin: 10px 0; }
+    .btn-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; }
+    .btn-talk { background: #16a34a; }
+    .btn-talk.on { background: #dc2626; animation: pulse 1s infinite; }
+    .btn-listen { background: #0284c7; }
+    .btn-listen.on { background: #16a34a; }
+    .btn-beep { background: #eab308; color: #000; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.65; } }
+    .sec { background: #0f172a; padding: 10px; border-radius: 8px; border: 1px solid #334155; margin-bottom: 10px; }
+    .sec-t { font-size: 12px; font-weight: bold; color: #fbbf24; margin-bottom: 8px; }
+    .ctrl { margin-bottom: 10px; }
+    .lbl { display: flex; justify-content: space-between; font-size: 12px; color: #cbd5e1; margin-bottom: 4px; }
+    input[type="range"] { width: 100%; height: 26px; accent-color: #38bdf8; }
+    .tx-log { font-size: 12px; color: #38bdf8; margin-top: 4px; font-family: monospace; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <!-- VIDEO & 2-WAY AUDIO -->
+    <div class="card">
+      <div class="badges">
+        <span id="cloudSt" class="badge">Cloud: Disconnected</span>
+        <span id="devSt" class="badge">Device: OFFLINE</span>
+      </div>
+
+      <div class="in-row">
+        <input id="wsUrl" type="text" value="wss://esp-cam-byb1.onrender.com/view" style="margin:0;">
+        <button onclick="connectCloud()">Connect</button>
+      </div>
+
+      <div class="video-box">
+        <img id="stream" alt="Waiting for ESP32-CAM...">
+        <div class="osd" id="liveStats">FPS: 0 | 0 KB/s</div>
+      </div>
+
+      <div class="btn-3">
+        <button id="btnTalk" class="btn-talk" onclick="toggleTalk()">🎤 Talk</button>
+        <button id="btnListen" class="btn-listen" onclick="toggleListen()">🔊 Listen</button>
+        <button class="btn-beep" onclick="sendCmd('BEEP')">🔔 Beep</button>
+      </div>
+      <div class="tx-log" id="txLog">Audio TX: Idle</div>
+
+      <!-- PHONE AUDIO FILE PLAYER -->
+      <div class="sec" style="margin-top:10px; margin-bottom:0;">
+        <div class="sec-t" style="color:#38bdf8;">🎵 Play Phone Audio (MP3 / WAV) on ESP32 Speaker</div>
+        <input id="audioFile" type="file" accept="audio/*">
+        <div class="btn-2" style="margin-bottom:0;">
+          <button style="background:#16a34a;" onclick="playPhoneAudio()">▶ Play on ESP32</button>
+          <button style="background:#dc2626;" onclick="stopPhoneAudio()">⏹ Stop Audio</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- SETTINGS PANEL -->
+    <div class="card">
+      <div class="sec">
+        <div class="sec-t">Video Quality, FPS & Anti-Buffer Controls</div>
+        <div class="ctrl">
+          <div class="lbl"><span>Resolution</span></div>
+          <select id="res" onchange="sendSet('res', this.value)">
+            <option value="0">240p (QVGA - Zero Buffer)</option>
+            <option value="1" selected>480p (VGA - Balanced)</option>
+            <option value="2">600p (SVGA)</option>
+            <option value="3">720p HD</option>
+          </select>
+        </div>
+        <div class="ctrl">
+          <div class="lbl"><span>Frame Rate (FPS)</span><b id="v_fps">6</b></div>
+          <input type="range" min="1" max="15" value="6" oninput="upd('fps', this.value)">
+        </div>
+        <div class="ctrl">
+          <div class="lbl"><span>JPEG Quality (20-30 = Smooth)</span><b id="v_quality">22</b></div>
+          <input type="range" min="10" max="45" value="22" oninput="upd('quality', this.value)">
+        </div>
+        <div class="ctrl" style="margin-bottom:0;">
+          <div class="lbl"><span>Bitrate Limit</span><b id="v_bitrate">120 KB/s</b></div>
+          <input type="range" min="40" max="500" step="20" value="120" oninput="upd('bitrate', this.value, ' KB/s')">
+        </div>
+      </div>
+
+      <div class="sec" style="margin-bottom:0;">
+        <div class="sec-t" style="color:#4ade80;">Speaker & Mic Boost Controls</div>
+        <div class="ctrl">
+          <div class="lbl"><span>ESP32 Speaker Volume Boost</span><b id="v_vol">200%</b></div>
+          <input type="range" min="0" max="400" step="10" value="200" oninput="upd('vol', this.value, '%')">
+        </div>
+        <div class="ctrl">
+          <div class="lbl"><span>High-Pitch Boost</span></div>
+          <select id="pitch" onchange="sendSet('pitch', this.value)">
+            <option value="0">Normal</option>
+            <option value="1" selected>High Clarity Boost</option>
+            <option value="2">Max High-Pitch Loud</option>
+          </select>
+        </div>
+        <div class="ctrl">
+          <div class="lbl"><span>ESP32 Mic Gain</span><b id="v_mgain">3x</b></div>
+          <input type="range" min="1" max="8" value="3" oninput="upd('mgain', this.value, 'x')">
+        </div>
+        <div class="btn-2" style="margin-bottom:0;">
+          <button class="btn-beep" onclick="sendCmd('FLASH_ON')">Flash ON</button>
+          <button style="background:#475569;" onclick="sendCmd('FLASH_OFF')">Flash OFF</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
