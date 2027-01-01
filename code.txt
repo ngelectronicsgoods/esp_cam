@@ -1,6 +1,0 @@
-your-repo/
-├── package.json
-├── server.js
-└── public/
-    ├── index.html
-    └── app.js
